@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Demo 8th Wall - World Tracking + Image Target</title>
+
+  <!-- Este script es necesario para el funcionamiento de los components xrweb y xrconfig -->
+  <script src="//cdn.8thwall.com/web/aframe/8frame-1.4.1.min.js"></script>
+
+  <!-- Este script maneja el permiso/carga de cámara y errores en pantalla -->
+  <script src="https://cdn.jsdelivr.net/npm/@8thwall/xrextras@1/dist/xrextras.js" crossorigin="anonymous"></script>
+
+  <!-- El motor de 8th wall, la carga del "slam" es responsable de cargar las características de World Tracking e Image Targets -->
+  <!-- La carga es asincrónica, por ello necesariamente tiene que ir tras la carga de 8frame y xrextras. -->
+  <script src="https://cdn.jsdelivr.net/npm/@8thwall/engine-binary@1/dist/xr.js"
+          async crossorigin="anonymous" data-preload-chunks="slam"></script>
+
+  <style>
+    body { margin: 0; overflow: hidden; }
+    #status {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.6);
+      color: white;
+      font-family: sans-serif;
+      font-size: 14px;
+      padding: 8px 16px;
+      border-radius: 20px;
+      z-index: 999;
+      text-align: center;
+      max-width: 85%;
+    }
+    #ayuda {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.5);
+      color: white;
+      font-family: sans-serif;
+      font-size: 12px;
+      padding: 6px 14px;
+      border-radius: 16px;
+      z-index: 999;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="status">Buscando superficie... mueve el teléfono despacio</div>
+  <div id="ayuda">Toca la pantalla: coloca un cubo · Apunta a la imagen impresa: ancla un objeto</div>
+
+  <a-scene
+    xrconfig
+    xrweb
+    xrextras-loading
+    xrextras-runtime-error
+    xrextras-tap-recenter
+    renderer="colorManagement:true"
+    vr-mode-ui="enabled: false"
+    loading-screen="enabled: false">
+
+    <a-assets></a-assets>
+
+    <!-- World Tracking - slam - se colocan cubos en la posición actual de la pantalla -->
+    <a-entity id="contenedorObjetos"></a-entity>
+
+    <!-- Image Target - se ancla un objeto sobre la imagen determinada -->
+    <a-entity
+      id="objetoImagen"
+      objetivo-imagen="name: imgTarget"
+      geometry="primitive: cone; radiusBottom: 0.08; radiusTop: 0; height: 0.18"
+      material="color: #FFC300"
+      animation="property: rotation; to: 0 360 0; loop: true; dur: 4000; easing: linear">
+    </a-entity>
+
+    <!-- Cámara AR - el motor la controla automáticamente -->
+    <a-camera id="camaraAR" position="0 0 0"></a-camera>
+
+  </a-scene>
+
+  <script>
+    const NOMBRE_TARGET = 'imgTarget';
+    const RUTA_JSON_TARGET = `image-targets/${NOMBRE_TARGET}/${NOMBRE_TARGET}.json`;
+
+    // se coloca un cubo nuevo tras cada toque donde mira la cámara
+    AFRAME.registerComponent('gestor-mundo', {
+      init: function () {
+        const escena = this.el;
+        const status = document.getElementById('status');
+        const contenedor = document.getElementById('contenedorObjetos');
+        // colores asignados a los cubos
+        const colores = ['#4CC3D9', '#FF5733', '#7CFC00', '#FFC300', '#C70039'];
+        let total = 0;
+
+        escena.addEventListener('realityready', () => {
+          status.innerText = 'Toca la pantalla o apunta a la imagen';
+        });
+
+        window.addEventListener('touchstart', () => {
+          const camara = document.getElementById('camaraAR').object3D;
+          const direccion = new THREE.Vector3(0, 0, -1);
+          direccion.applyQuaternion(camara.quaternion);
+          const posicion = camara.position.clone().add(direccion);
+
+          const cubo = document.createElement('a-entity');
+          cubo.setAttribute('geometry', 'primitive: box; width: 0.15; height: 0.15; depth: 0.15');
+          cubo.setAttribute('material', `color: ${colores[total % colores.length]}`);
+          cubo.setAttribute('position', posicion);
+          cubo.setAttribute('animation', 'property: rotation; to: 0 360 0; loop: true; dur: 5000; easing: linear');
+          contenedor.appendChild(cubo);
+
+          total++;
+          status.innerText = `Cubos colocados: ${total}`;
+        });
+      }
+    });
+
+    // se ancla el objeto a la imagen detectada ----
+    AFRAME.registerComponent('objetivo-imagen', {
+      schema: { name: { type: 'string' } },
+      init: function () {
+        const object3D = this.el.object3D;
+        const nombre = this.data.name;
+        const status = document.getElementById('status');
+        object3D.visible = false;
+
+        const mostrar = ({ detail }) => {
+          if (nombre !== detail.name) return;
+          object3D.position.copy(detail.position);
+          object3D.quaternion.copy(detail.rotation);
+          object3D.scale.set(detail.scale, detail.scale, detail.scale);
+          object3D.visible = true;
+          status.innerText = 'Imagen detectada';
+        };
+
+        const ocultar = ({ detail }) => {
+          if (nombre !== detail.name) return;
+          object3D.visible = false;
+        };
+
+        this.el.sceneEl.addEventListener('xrimagefound', mostrar);
+        this.el.sceneEl.addEventListener('xrimageupdated', mostrar);
+        this.el.sceneEl.addEventListener('xrimagelost', ocultar);
+      }
+    });
+
+    document.querySelector('a-scene').setAttribute('gestor-mundo', '');
+
+    // Carga el target generado con: npx @8thwall/image-target-cli@latest
+    window.addEventListener('xrloaded', async () => {
+      try {
+        const target = await fetch(RUTA_JSON_TARGET).then(r => r.json());
+        XR8.XrController.configure({ imageTargetData: [target] });
+      } catch (e) {
+        console.warn('No se pudo cargar el objetivo de imagen, por favor revise si la ruta provista es correcta:', RUTA_JSON_TARGET, e);
+      }
+    });
+  </script>
+
+</body>
+</html>
